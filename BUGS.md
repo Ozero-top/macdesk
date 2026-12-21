@@ -215,5 +215,3 @@ cargo test --locked --workspace --lib --bins 共 281 通过、4 个在线测试�
 61. 微信多开时系统托盘只显示一个微信图标。原 Win11 托盘发现按 exe 路径折叠多个实例；改为按运行实例数（按 PID 去重的隐藏主窗口）输出多条，菜单栏 pinned 图标也收集全部匹配实例。验证 `list_tray_items` 返回两个微信项。
 62. 关闭全部微信窗口后点击程序坞图标只恢复一个窗口。原 `wake_or_launch` 因微信 `.lnk` 带 `--scene=startmenu` 直接启动，且恢复只取最佳窗口。改为聊天应用优先逐个点击各实例托盘图标（让微信自行激活窗口），无托盘图标时才回退直接 SW_SHOW。验证两个窗口均恢复且 enabled。
 63. fork 版本信息：更新地址改为 Ozero-top/macdesk，版本号 v0.1.0，README 重写为 fork 说明并保留功能文档，docs 清理原项目历史文档并新增 v0.1.0 发布说明。
-64. GitHub Actions `cargo test --workspace --locked` 失败：`hidden_chat_window_needs_its_own_activation_before_it_accepts_input` 断言 “the tray callback is still queued” 失败。原因是“无托盘图标”分支新增的直接 SW_SHOW 兜底提前显示了客户端窗口，破坏“无图标返回 false 由调用方启动”的语义。修复：移除该兜底，无匹配托盘图标时直接返回 false；多实例唤醒仅靠逐个点击托盘图标完成。修复后该用例及全量测试通过。
-65. 移除 `.github/workflows/release.yml`。后续发布不再使用 GitHub Actions 工作流，改为本地打包（保持 4 文件结构：macdesk.exe、macdesk-guard.exe、macdesk_trayhook.dll、恢复Windows任务栏.bat）。
