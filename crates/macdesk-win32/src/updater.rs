@@ -13,6 +13,7 @@ pub const GITHUB_REPO: &str = "Ozero-top/macdesk";
 pub const GITHUB_URL: &str = "https://github.com/Ozero-top/macdesk";
 pub const GITHUB_RELEASES_URL: &str = "https://github.com/Ozero-top/macdesk/releases";
 pub const GITHUB_ISSUES_URL: &str = "https://github.com/Ozero-top/macdesk/issues";
+pub const GITHUB_AUTHOR_URL: &str = "https://github.com/ibi6/macdesk";
 
 #[derive(Debug, Deserialize)]
 struct GhAsset {

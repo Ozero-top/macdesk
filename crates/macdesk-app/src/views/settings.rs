@@ -12,7 +12,9 @@ use macdesk_gfx::surface::{ComposedWindow, MouseButton, WindowEvent, WindowSpec}
 use macdesk_gfx::theme::{Color, Theme};
 use macdesk_gfx::widgets_ui::{draw_mac_slider, draw_mac_switch, draw_pill_button, slider_value_from_x};
 use macdesk_win32::keyhook::{current_modifier_state, current_modifier_state_with_win, set_hotkey_recording};
-use macdesk_win32::updater::{GITHUB_ISSUES_URL, GITHUB_RELEASES_URL, GITHUB_REPO, GITHUB_URL};
+use macdesk_win32::updater::{
+    GITHUB_AUTHOR_URL, GITHUB_ISSUES_URL, GITHUB_RELEASES_URL, GITHUB_REPO, GITHUB_URL,
+};
 use std::path::Path;
 
 #[derive(Clone)]
@@ -3162,14 +3164,17 @@ impl SettingsView {
                     let b_rel = RectF::new(b_repo.right() + 8.0, gh_card.y + 62.0, 114.0, 29.0);
                     let b_iss = RectF::new(b_rel.right() + 8.0, gh_card.y + 62.0, 110.0, 29.0);
                     let b_cpy = RectF::new(b_iss.right() + 8.0, gh_card.y + 62.0, 110.0, 29.0);
+                    let b_orig = RectF::new(b_cpy.right() + 8.0, gh_card.y + 62.0, 104.0, 29.0);
                     draw_pill_button(c, b_repo, "打开 GitHub 主页", true, hover_pos.is_some_and(|(x, y)| b_repo.contains(x, y)), theme);
                     draw_pill_button(c, b_rel, "Releases 发布页", false, hover_pos.is_some_and(|(x, y)| b_rel.contains(x, y)), theme);
                     draw_pill_button(c, b_iss, "提交 Issue", false, hover_pos.is_some_and(|(x, y)| b_iss.contains(x, y)), theme);
                     draw_pill_button(c, b_cpy, "复制仓库地址", false, hover_pos.is_some_and(|(x, y)| b_cpy.contains(x, y)), theme);
+                    draw_pill_button(c, b_orig, "原作者项目", false, hover_pos.is_some_and(|(x, y)| b_orig.contains(x, y)), theme);
                     fb.hits.push((b_repo, SettingHit::Action(AppAction::OpenUrl(GITHUB_URL.into()))));
                     fb.hits.push((b_rel, SettingHit::Action(AppAction::OpenUrl(GITHUB_RELEASES_URL.into()))));
                     fb.hits.push((b_iss, SettingHit::Action(AppAction::OpenUrl(GITHUB_ISSUES_URL.into()))));
                     fb.hits.push((b_cpy, SettingHit::Action(AppAction::CopyText(GITHUB_URL.into()))));
+                    fb.hits.push((b_orig, SettingHit::Action(AppAction::OpenUrl(GITHUB_AUTHOR_URL.into()))));
                     fb.row_y += 114.0;
 
                     // Update Preferences
