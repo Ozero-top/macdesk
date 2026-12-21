@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/License-MIT-34c759?style=flat-square" alt="MIT License" />
   </p>
   <p>
-    <a href="https://github.com/Ozero-top/macdesk/releases/latest">下载便携版</a> &nbsp;/&nbsp;
+    <a href="https://github.com/Ozero-top/macdesk/releases/latest">下载修改便携版</a> &nbsp;/&nbsp;
     <a href="#核心特性">核心特性</a> &nbsp;/&nbsp;
     <a href="#无线外设电量支持列表">外设电量支持</a> &nbsp;/&nbsp;
     <a href="#快捷键">快捷键</a> &nbsp;/&nbsp;
