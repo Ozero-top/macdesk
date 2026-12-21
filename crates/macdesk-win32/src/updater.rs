@@ -9,10 +9,10 @@ use std::process::Command;
 mod sha256;
 use sha256::hash_file;
 
-pub const GITHUB_REPO: &str = "ibi6/macdesk";
-pub const GITHUB_URL: &str = "https://github.com/ibi6/macdesk";
-pub const GITHUB_RELEASES_URL: &str = "https://github.com/ibi6/macdesk/releases";
-pub const GITHUB_ISSUES_URL: &str = "https://github.com/ibi6/macdesk/issues";
+pub const GITHUB_REPO: &str = "Ozero-top/macdesk";
+pub const GITHUB_URL: &str = "https://github.com/Ozero-top/macdesk";
+pub const GITHUB_RELEASES_URL: &str = "https://github.com/Ozero-top/macdesk/releases";
+pub const GITHUB_ISSUES_URL: &str = "https://github.com/Ozero-top/macdesk/issues";
 
 #[derive(Debug, Deserialize)]
 struct GhAsset {
@@ -497,12 +497,12 @@ mod tests {
     use super::*;
 
     const PACKAGE: &str = "MacDesk-2.0.0-x64-Portable.zip";
-    const API: &str = "https://api.github.com/repos/ibi6/macdesk/releases/latest";
+    const API: &str = "https://api.github.com/repos/Ozero-top/macdesk/releases/latest";
 
     #[test]
     fn portable_upgrade_is_offered_only_to_older_versions() {
         let version = env!("CARGO_PKG_VERSION");
-        for (installed, expected) in [("1.8.4", true), ("v1.8.4", true), (version, false)] {
+        for (installed, expected) in [("0.0.9", true), ("v0.0.9", true), (version, false)] {
             let status = check_release(installed, |_, _| Ok(serde_json::json!({
                 "tag_name": format!("v{version}"),
                 "assets": [{"name": format!("MacDesk-{version}-x64-Portable.zip"),
@@ -930,10 +930,10 @@ mod tests {
     fn mirror_applies_only_to_github_urls() {
         assert_eq!(
             apply_mirror(
-                "https://github.com/ibi6/macdesk/releases/latest",
+                "https://github.com/Ozero-top/macdesk/releases/latest",
                 "https://gh-proxy.com"
             ),
-            "https://gh-proxy.com/https://github.com/ibi6/macdesk/releases/latest"
+            "https://gh-proxy.com/https://github.com/Ozero-top/macdesk/releases/latest"
         );
         assert_eq!(
             apply_mirror("https://example.com/file.exe", "https://gh-proxy.com"),

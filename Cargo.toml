@@ -10,11 +10,11 @@ members = [
 ]
 
 [workspace.package]
-version = "1.8.5"
+version = "0.1.0"
 edition = "2024"
-authors = ["ibi6"]
+authors = ["Ozero-top"]
 license = "MIT"
-repository = "https://github.com/ibi6/macdesk"
+repository = "https://github.com/Ozero-top/macdesk"
 
 [workspace.dependencies]
 anyhow = "1"

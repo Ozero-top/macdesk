@@ -89,7 +89,7 @@ BEGIN
       VALUE "FileDescription", "MacDesk Native Desktop Shell (Pure Rust 180Hz)"
       VALUE "FileVersion", "{ver}"
       VALUE "ProductVersion", "{ver}"
-      VALUE "CompanyName", "ibi6"
+      VALUE "CompanyName", "Ozero-top"
     END
   END
   BLOCK "VarFileInfo"

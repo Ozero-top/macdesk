@@ -386,22 +386,25 @@ pub fn list_tray_items() -> Vec<TrayAppItem> {
         if items.is_empty() {
             items = win11_items;
         } else {
-            let mut existing_exes: HashSet<String> = items
-                .iter()
-                .filter(|it| !it.exe_path.is_empty())
-                .map(|it| it.exe_path.to_ascii_lowercase())
-                .collect();
+            let mut toolbar_counts: HashMap<String, usize> = HashMap::new();
+            for it in &items {
+                if !it.exe_path.is_empty() {
+                    *toolbar_counts.entry(it.exe_path.to_ascii_lowercase()).or_insert(0) += 1;
+                }
+            }
             let mut existing_pins: HashSet<String> =
                 items.iter().map(|it| it.pin_key()).collect();
+            let mut merged_counts: HashMap<String, usize> = HashMap::new();
             for it in win11_items {
                 let low = it.exe_path.to_ascii_lowercase();
                 let pk = it.pin_key();
-                if (!low.is_empty() && existing_exes.contains(&low)) || existing_pins.contains(&pk) {
+                let slot = merged_counts.entry(low.clone()).or_insert(0);
+                let already = toolbar_counts.get(&low).copied().unwrap_or(0);
+                if existing_pins.contains(&pk) && *slot < already {
+                    *slot += 1;
                     continue;
                 }
-                if !low.is_empty() {
-                    existing_exes.insert(low);
-                }
+                *slot += 1;
                 existing_pins.insert(pk);
                 items.push(it);
             }
@@ -694,7 +697,7 @@ fn discover_win11_tray_items(self_pid: u32) -> Vec<TrayAppItem> {
         self_pid: u32,
         pid_exe_cache: HashMap<u32, String>,
         visible_exes: HashSet<String>,
-        hidden_main_by_exe: HashMap<String, (u32, isize, String, String, i32)>,
+        hidden_main_by_exe: HashMap<String, HashMap<u32, (isize, String, String, i32)>>,
     }
     unsafe extern "system" fn scan_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
         unsafe {
@@ -721,13 +724,10 @@ fn discover_win11_tray_items(self_pid: u32) -> Vec<TrayAppItem> {
                 ctx.visible_exes.insert(low);
             } else {
                 let title = window_title_string(hwnd);
-                let replace = ctx
-                    .hidden_main_by_exe
-                    .get(&low)
-                    .is_none_or(|prev| score > prev.4);
+                let by_pid = ctx.hidden_main_by_exe.entry(low).or_default();
+                let replace = by_pid.get(&pid).is_none_or(|prev| score > prev.3);
                 if replace {
-                    ctx.hidden_main_by_exe
-                        .insert(low, (pid, hwnd_to_isize(hwnd), exe, title, score));
+                    by_pid.insert(pid, (hwnd_to_isize(hwnd), exe, title, score));
                 }
             }
             BOOL(1)
@@ -750,7 +750,17 @@ fn discover_win11_tray_items(self_pid: u32) -> Vec<TrayAppItem> {
     //    Score all matching registry subkeys per exe so newer entries with `IconSnapshot` / `InitialTooltip`
     //    ALWAYS win over stale older version entries, and hidden overflow icons (`IsPromoted == 0` or absent)
     //    are reliably discovered even when versioned app subfolders change paths!
-    let mut best_by_exe: HashMap<String, (i32, TrayAppItem)> = HashMap::new();
+    struct RegistryCandidate {
+        score: i32,
+        subkey_name: String,
+        tip: String,
+        is_promoted: u32,
+        has_snapshot: bool,
+        uid: u32,
+        real_exe: String,
+        run_pid: u32,
+    }
+    let mut candidates_by_exe: HashMap<String, Vec<RegistryCandidate>> = HashMap::new();
     unsafe {
         let subkey = to_wide("Control Panel\\NotifyIconSettings");
         let mut root = HKEY::default();
@@ -844,79 +854,103 @@ fn discover_win11_tray_items(self_pid: u32) -> Vec<TrayAppItem> {
                 if uid_opt.is_some() {
                     score += 15;
                 }
-                if best_by_exe
-                    .get(&real_low)
-                    .is_some_and(|(prev_score, _)| *prev_score >= score)
-                {
-                    continue;
-                }
-
-                let hidden_info = wctx.hidden_main_by_exe.get(&real_low);
-                let best_pid = hidden_info.map(|h| h.0).unwrap_or(run_pid);
-                let best_hwnd = hidden_info.map(|h| h.1).unwrap_or(0);
-                let is_hidden_tray = hidden_info.is_some() && !wctx.visible_exes.contains(&real_low);
-
-                let first_line = tip
-                    .lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .unwrap_or("");
-                // Preserve native Win11 tray tooltip name faithfully (up to 36 chars)
-                let title = if !first_line.is_empty() && first_line.chars().count() <= 36 {
-                    first_line.to_string()
-                } else {
-                    friendly_app_name(&real_exe, first_line)
-                };
-                let status = if is_hidden_tray {
-                    "已隐藏到托盘".to_string()
-                } else if is_promoted == 1 {
-                    "系统置顶".to_string()
-                } else {
-                    "隐藏托盘".to_string()
-                };
-                let is_system = exe_stem_lower(&real_exe) == "securityhealthsystray";
-                let icon_key = if has_snapshot && !subkey_name.is_empty() {
-                    format!("win11-snap:{subkey_name}")
-                } else {
-                    real_exe.clone()
-                };
-
-                best_by_exe.insert(
-                    real_low.clone(),
-                    (
+                candidates_by_exe
+                    .entry(real_low.clone())
+                    .or_default()
+                    .push(RegistryCandidate {
                         score,
-                        TrayAppItem {
-                            id: format!("win11:{real_low}"),
-                            hwnd: best_hwnd,
-                            uid,
-                            callback_msg: 0,
-                            u_version: 0,
-                            pid: best_pid,
-                            h_icon: 0,
-                            title: title.clone(),
-                            status: status.clone(),
-                            tooltip: if tip.is_empty() { title } else { tip },
-                            exe_path: real_exe,
-                            icon_key,
-                            is_system,
-                        },
-                    ),
-                );
+                        subkey_name,
+                        tip,
+                        is_promoted,
+                        has_snapshot,
+                        uid,
+                        real_exe,
+                        run_pid,
+                    });
             }
             let _ = RegCloseKey(root);
         }
     }
-    for (real_low, (_, item)) in best_by_exe {
+    for (real_low, mut cands) in candidates_by_exe {
+        cands.sort_by(|a, b| b.score.cmp(&a.score));
+        let hidden: Vec<(u32, isize, i32)> = wctx
+            .hidden_main_by_exe
+            .get(&real_low)
+            .map(|by_pid| {
+                let mut v: Vec<(u32, isize, i32)> = by_pid
+                    .iter()
+                    .map(|(pid, (hwnd, _, _, score))| (*pid, *hwnd, *score))
+                    .collect();
+                v.sort_by(|a, b| b.2.cmp(&a.2));
+                v
+            })
+            .unwrap_or_default();
+        // One item per running instance (deduped by PID), capped by the registry entries found.
+        let limit = hidden.len().max(1);
+        for (index, cand) in cands.iter().take(limit).enumerate() {
+            let (best_pid, best_hwnd) = hidden
+                .get(index)
+                .map(|h| (h.0, h.1))
+                .unwrap_or((cand.run_pid, 0));
+            let is_hidden_tray = !hidden.is_empty() && !wctx.visible_exes.contains(&real_low);
+
+            let first_line = cand
+                .tip
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("");
+            // Preserve native Win11 tray tooltip name faithfully (up to 36 chars)
+            let title = if !first_line.is_empty() && first_line.chars().count() <= 36 {
+                first_line.to_string()
+            } else {
+                friendly_app_name(&cand.real_exe, first_line)
+            };
+            let status = if is_hidden_tray {
+                "已隐藏到托盘".to_string()
+            } else if cand.is_promoted == 1 {
+                "系统置顶".to_string()
+            } else {
+                "隐藏托盘".to_string()
+            };
+            let is_system = exe_stem_lower(&cand.real_exe) == "securityhealthsystray";
+            let icon_key = if cand.has_snapshot && !cand.subkey_name.is_empty() {
+                format!("win11-snap:{}", cand.subkey_name)
+            } else {
+                format!("win11:{real_low}#{index}")
+            };
+            items.push(TrayAppItem {
+                id: format!("win11:{real_low}#{index}"),
+                hwnd: best_hwnd,
+                uid: cand.uid,
+                callback_msg: 0,
+                u_version: 0,
+                pid: best_pid,
+                h_icon: 0,
+                title: title.clone(),
+                status: status.clone(),
+                tooltip: if cand.tip.is_empty() { title } else { cand.tip.clone() },
+                exe_path: cand.real_exe.clone(),
+                icon_key,
+                is_system,
+            });
+        }
         seen_exes.insert(real_low);
-        items.push(item);
     }
 
     // 4. Fallback: also surface any running single-instance app that currently has a hidden
     //    tray-resident main window (catches portable apps not yet listed in NotifyIconSettings)
-    for (exe_low, (pid, hwnd, exe_path, win_title, _)) in wctx.hidden_main_by_exe {
-        if wctx.visible_exes.contains(&exe_low) || seen_exes.contains(&exe_low) {
+    for (exe_low, by_pid) in &wctx.hidden_main_by_exe {
+        if wctx.visible_exes.contains(exe_low) || seen_exes.contains(exe_low) {
             continue;
         }
+        let Some((pid, best)) = by_pid.iter().max_by_key(|(_, v)| v.3) else {
+            continue;
+        };
+        let hwnd = best.0;
+        let exe_path = best.1.clone();
+        let win_title = best.2.clone();
+        let pid = *pid;
         let stem = exe_stem_lower(&exe_path);
         let norm = normalize_wake_app_stem(&stem);
         if is_win11_system_shell_noise(&stem)
@@ -1364,18 +1398,88 @@ fn try_wake_chat_app(
     if try_restore_matching_exe_window(target_exe_low, target_norm, true) {
         return true;
     }
-    // Win11 may only expose an XAML icon. Once a click is sent, the client owns
-    // the transition even if its window does not take focus immediately. If the
-    // icon is unavailable, false delegates to the original shortcut or executable.
-    load_tray()
+    let tray_items = load_tray();
+    let matches: Vec<&TrayAppItem> = tray_items
         .iter()
-        .find(|item| {
+        .filter(|item| {
             !item.is_system && wake_exe_matches(&item.exe_path, target_exe_low, target_norm)
         })
-        .is_some_and(|item| {
+        .collect();
+    // Click every matching tray icon so each hidden instance reopens through its own
+    // activation path. A direct SW_SHOW restores WeChat windows visibly but inert:
+    // their content cannot be clicked until the real tray icon is pressed.
+    if !matches.is_empty() {
+        let mut clicked = 0usize;
+        for item in matches {
             // An in-flight UI Automation request can still deliver its click after a timeout.
-            send_tray_click(item, false, false, crate::windows::get_cursor_pos()).unwrap_or(true)
-        })
+            if send_tray_click(item, false, false, crate::windows::get_cursor_pos()).unwrap_or(true) {
+                clicked += 1;
+            }
+        }
+        if clicked > 0 {
+            return true;
+        }
+    }
+    // Fallback for portable/legacy chat apps without a callable tray icon.
+    try_restore_hidden_chat_windows(target_exe_low, target_norm)
+}
+
+/// Restores every hidden restorable main window for a running app (one per PID) so
+/// multi-instance tray-resident apps come back with the same number of windows.
+fn try_restore_hidden_chat_windows(target_exe_low: &str, target_norm: &str) -> bool {
+    struct Ctx<'a> {
+        target_exe_low: &'a str,
+        target_norm: &'a str,
+        pid_exe_cache: HashMap<u32, String>,
+        best_by_pid: HashMap<u32, (HWND, i32)>,
+    }
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+        unsafe {
+            let ctx = &mut *(lp.0 as *mut Ctx<'_>);
+            if IsWindowVisible(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 {
+                return BOOL(1);
+            }
+            let exe = ctx
+                .pid_exe_cache
+                .entry(pid)
+                .or_insert_with(|| query_pid_exe(pid));
+            if !wake_exe_matches(exe, ctx.target_exe_low, ctx.target_norm) {
+                return BOOL(1);
+            }
+            let score = score_restorable_window(hwnd);
+            if score <= 0 {
+                return BOOL(1);
+            }
+            let replace = ctx
+                .best_by_pid
+                .get(&pid)
+                .is_none_or(|(_, best)| score > *best);
+            if replace {
+                ctx.best_by_pid.insert(pid, (hwnd, score));
+            }
+            BOOL(1)
+        }
+    }
+    let mut ctx = Ctx {
+        target_exe_low,
+        target_norm,
+        pid_exe_cache: HashMap::new(),
+        best_by_pid: HashMap::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx<'_> as isize));
+    }
+    let mut restored = 0usize;
+    for (pid, (hwnd, _)) in &ctx.best_by_pid {
+        unsafe { activate_restored_window(*hwnd, *pid); }
+        restored += 1;
+    }
+    restored > 0
 }
 
 /// Smartly wakes an already-running tray / background-resident app (WeChat / Weixin / QQ /
@@ -1392,10 +1496,7 @@ fn try_wake_chat_app(
 /// 4. Keep legacy tray and main-window restoration for other resident applications.
 pub(crate) fn wake_or_launch(path: &str, launch: impl FnOnce()) {
     let shortcut = resolve_shortcut(path);
-    // Launch arguments may request a specific document/profile or a new window.
-    if shortcut.as_ref().is_some_and(|r| !r.arguments.is_empty()) {
-        return launch();
-    }
+    let has_args = shortcut.as_ref().is_some_and(|r| !r.arguments.is_empty());
     let resolved = shortcut
         .filter(|r| !r.target_path.is_empty())
         .map(|r| r.target_path)
@@ -1405,14 +1506,24 @@ pub(crate) fn wake_or_launch(path: &str, launch: impl FnOnce()) {
     let target_norm = normalize_wake_app_stem(&stem);
 
     if is_multi_window_launch_app(target_norm) {
-        launch();
-    } else if let Some(group) = crate::windows::tray_chat_group_for_exe_path(target_norm) {
+        return launch();
+    }
+    // Chat apps (WeChat/QQ/...) stay tray-resident even after their windows are closed.
+    // Wake them first even when the .lnk carries launch arguments like `--scene=startmenu`,
+    // otherwise closing both WeChat windows and re-clicking the Dock would only reopen one.
+    if let Some(group) = crate::windows::tray_chat_group_for_exe_path(target_norm) {
         with_chat_wake(group, || {
             if !try_wake_chat_app(&target_exe_low, target_norm, list_tray_items) {
                 launch();
             }
         });
-    } else if !try_wake_other_app(&target_exe_low, target_norm) {
+        return;
+    }
+    // Launch arguments may request a specific document/profile or a new window.
+    if has_args {
+        return launch();
+    }
+    if !try_wake_other_app(&target_exe_low, target_norm) {
         launch();
     }
 }

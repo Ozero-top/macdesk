@@ -624,10 +624,10 @@ impl MenuBarView {
         let mut pinned_tray_live: Vec<TrayAppItem> = Vec::new();
         if !cfg.tray.pinned_apps.is_empty() && !snap.tray_items.is_empty() {
             for pk in &cfg.tray.pinned_apps {
-                if let Some(it) = snap
+                for it in snap
                     .tray_items
                     .iter()
-                    .find(|t| t.pin_key().eq_ignore_ascii_case(pk))
+                    .filter(|t| t.pin_key().eq_ignore_ascii_case(pk))
                 {
                     if !pinned_tray_live.iter().any(|x| x.id == it.id) {
                         pinned_tray_live.push(it.clone());

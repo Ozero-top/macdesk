@@ -1,6 +1,6 @@
 //! Native launch regression fixture. Does not change the user's pins or settings.
 use anyhow::{Context, Result, bail};
-use macdesk_win32::launch::{launch, resolve_target};
+use macdesk_win32::launch::{LaunchMode, launch, launch_async_on_monitor, resolve_target};
 use std::path::Path;
 
 fn main() -> Result<()> {
@@ -22,12 +22,21 @@ fn main() -> Result<()> {
         Some("--shortcut-fixture") => {
             shortcut_fixture(Path::new(args.get(2).context("missing directory")?))?
         }
+        Some("--new-instance") => {
+            let target = args.get(2).context("missing target")?;
+            let raw = args.get(3).map_or("", String::as_str);
+            let (tx, rx) = std::sync::mpsc::channel();
+            launch_async_on_monitor(LaunchMode::NewInstance, target, raw, None, move |result| {
+                let _ = tx.send(result);
+            });
+            println!("{:#?}", rx.recv().context("launch thread ended")??);
+        }
         Some(target) => println!(
             "{:#?}",
             launch(target, args.get(2).map_or("", String::as_str))?
         ),
         None => bail!(
-            "usage: launch_probe TARGET [RAW_ARGS] | --resolve TARGET | --shortcut-fixture DIR"
+            "usage: launch_probe TARGET [RAW_ARGS] | --new-instance TARGET [RAW_ARGS] | --resolve TARGET | --shortcut-fixture DIR"
         ),
     }
     Ok(())

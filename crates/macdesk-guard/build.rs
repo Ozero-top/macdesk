@@ -85,7 +85,7 @@ BEGIN
       VALUE "FileDescription", "MacDesk Guard (Restores Explorer Taskbar After a Crash)"
       VALUE "FileVersion", "{ver}"
       VALUE "ProductVersion", "{ver}"
-      VALUE "CompanyName", "ibi6"
+      VALUE "CompanyName", "Ozero-top"
       VALUE "OriginalFilename", "macdesk-guard.exe"
     END
   END

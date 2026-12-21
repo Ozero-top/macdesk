@@ -201,6 +201,10 @@ fn resolve_package(exe: &PackageExecutable, args: &str) -> Result<LaunchPlan> {
 /// Resolve the current registered package, even when a pin contains an old version's path.
 /// Ordinary shortcuts are kept intact so ShellExecute preserves their arguments and cwd.
 pub fn resolve_target(target: &str, args: &str) -> Result<LaunchPlan> {
+    resolve_target_for_mode(LaunchMode::WakeOrLaunch, target, args)
+}
+
+fn resolve_target_for_mode(mode: LaunchMode, target: &str, args: &str) -> Result<LaunchPlan> {
     if target.is_empty() || target.contains('\0') || args.contains('\0') {
         bail!("启动路径或参数无效");
     }
@@ -230,10 +234,37 @@ pub fn resolve_target(target: &str, args: &str) -> Result<LaunchPlan> {
             };
             return resolve_package(&exe, &combined);
         }
+        if let Some(plan) = new_instance_wechat_plan(mode, &shortcut, args) {
+            return Ok(plan);
+        }
     }
     Ok(LaunchPlan::Shell {
         target: target.into(),
         args: args.into(),
+    })
+}
+
+fn is_wechat_executable(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case("Weixin.exe") || name.eq_ignore_ascii_case("WeChat.exe")
+        })
+}
+
+/// WeChat's Start Menu shortcut carries `--scene=startmenu`, which only activates an existing
+/// login window. A real new instance must start the resolved executable without that argument.
+fn new_instance_wechat_plan(
+    mode: LaunchMode,
+    shortcut: &crate::icons::ResolvedShortcut,
+    args: &str,
+) -> Option<LaunchPlan> {
+    (mode == LaunchMode::NewInstance && is_wechat_executable(&shortcut.target_path)).then(|| {
+        LaunchPlan::Shell {
+            target: shortcut.target_path.clone(),
+            args: args.into(),
+        }
     })
 }
 
@@ -312,16 +343,21 @@ fn execute(plan: LaunchPlan, monitor: Option<ScreenRect>) -> Result<LaunchOutcom
 
 /// Call on a fresh thread; synchronous completion makes native launch failures observable.
 pub fn launch(target: &str, args: &str) -> Result<LaunchOutcome> {
-    launch_on_monitor(target, args, None)
+    launch_on_monitor(LaunchMode::WakeOrLaunch, target, args, None)
 }
 
-fn launch_on_monitor(target: &str, args: &str, monitor: Option<ScreenRect>) -> Result<LaunchOutcome> {
+fn launch_on_monitor(
+    mode: LaunchMode,
+    target: &str,
+    args: &str,
+    monitor: Option<ScreenRect>,
+) -> Result<LaunchOutcome> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
             .ok()
             .map_err(|e| anyhow!(e))
             .context("无法初始化 Windows 启动线程")?;
-        let result = resolve_target(target, args).and_then(|plan| {
+        let result = resolve_target_for_mode(mode, target, args).and_then(|plan| {
             let existing = monitor.map(|_| visible_launch_windows(None, &HashSet::new()));
             let outcome = execute(plan, monitor)?;
             if let (Some(rect), Some(existing)) = (monitor, existing) {
@@ -369,7 +405,7 @@ pub fn launch_async_on_monitor(
     let target = target.to_string();
     let args = args.to_string();
     std::thread::spawn(move || {
-        let launch = || completed(launch_on_monitor(&target, &args, monitor));
+        let launch = || completed(launch_on_monitor(mode, &target, &args, monitor));
         if mode.try_tray(&args) {
             crate::traybridge::wake_or_launch(&target, launch);
         } else {
@@ -515,6 +551,106 @@ mod tests {
             LaunchPlan::Package {
                 aumid: "Demo_publisher!App".into(),
                 args: args.into(),
+            }
+        );
+    }
+
+    #[test]
+    fn new_instance_wechat_shortcut_uses_direct_executable() {
+        let shortcut = crate::icons::ResolvedShortcut {
+            target_path: r"C:\Program Files\Tencent\Weixin\Weixin.exe".into(),
+            arguments: "--scene=startmenu".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            new_instance_wechat_plan(LaunchMode::NewInstance, &shortcut, ""),
+            Some(LaunchPlan::Shell {
+                target: r"C:\Program Files\Tencent\Weixin\Weixin.exe".into(),
+                args: String::new(),
+            })
+        );
+        assert_eq!(
+            new_instance_wechat_plan(LaunchMode::NewInstance, &shortcut, "--pin-arg"),
+            Some(LaunchPlan::Shell {
+                target: r"C:\Program Files\Tencent\Weixin\Weixin.exe".into(),
+                args: "--pin-arg".into(),
+            })
+        );
+        assert!(new_instance_wechat_plan(LaunchMode::WakeOrLaunch, &shortcut, "").is_none());
+        let old_wechat = crate::icons::ResolvedShortcut {
+            target_path: r"C:\Program Files\Tencent\WeChat\WeChat.exe".into(),
+            ..Default::default()
+        };
+        assert!(new_instance_wechat_plan(LaunchMode::NewInstance, &old_wechat, "").is_some());
+        let other = crate::icons::ResolvedShortcut {
+            target_path: r"C:\Tools\app.exe".into(),
+            arguments: "--scene=startmenu".into(),
+            ..Default::default()
+        };
+        assert!(new_instance_wechat_plan(LaunchMode::NewInstance, &other, "").is_none());
+    }
+
+    #[test]
+    fn shortcut_resolution_skips_wechat_scene_only_for_new_instance() {
+        use windows::Win32::System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize, IPersistFile,
+        };
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        use windows::core::{Interface, PCWSTR};
+
+        let dir = std::env::temp_dir().join(format!(
+            "macdesk-wechat-launch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("Weixin.exe");
+        std::fs::write(&exe, b"").unwrap();
+        let lnk = dir.join("Weixin.lnk");
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            link.SetPath(PCWSTR(crate::util::to_wide(&exe.to_string_lossy()).as_ptr()))
+                .unwrap();
+            link.SetArguments(PCWSTR(
+                crate::util::to_wide("--scene=startmenu").as_ptr(),
+            ))
+            .unwrap();
+            let persist: IPersistFile = link.cast().unwrap();
+            persist
+                .Save(
+                    PCWSTR(crate::util::to_wide(&lnk.to_string_lossy()).as_ptr()),
+                    true,
+                )
+                .unwrap();
+            if com_ok {
+                CoUninitialize();
+            }
+        }
+
+        let lnk_path = lnk.to_string_lossy().into_owned();
+        let exe_path = exe.to_string_lossy().into_owned();
+        let new_plan = resolve_target_for_mode(LaunchMode::NewInstance, &lnk_path, "");
+        let wake_plan = resolve_target_for_mode(LaunchMode::WakeOrLaunch, &lnk_path, "");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            new_plan.unwrap(),
+            LaunchPlan::Shell {
+                target: exe_path,
+                args: String::new(),
+            }
+        );
+        assert_eq!(
+            wake_plan.unwrap(),
+            LaunchPlan::Shell {
+                target: lnk_path,
+                args: String::new(),
             }
         );
     }
