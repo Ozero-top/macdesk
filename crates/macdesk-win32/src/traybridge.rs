@@ -1405,81 +1405,20 @@ fn try_wake_chat_app(
             !item.is_system && wake_exe_matches(&item.exe_path, target_exe_low, target_norm)
         })
         .collect();
+    if matches.is_empty() {
+        return false;
+    }
     // Click every matching tray icon so each hidden instance reopens through its own
     // activation path. A direct SW_SHOW restores WeChat windows visibly but inert:
     // their content cannot be clicked until the real tray icon is pressed.
-    if !matches.is_empty() {
-        let mut clicked = 0usize;
-        for item in matches {
-            // An in-flight UI Automation request can still deliver its click after a timeout.
-            if send_tray_click(item, false, false, crate::windows::get_cursor_pos()).unwrap_or(true) {
-                clicked += 1;
-            }
-        }
-        if clicked > 0 {
-            return true;
+    let mut clicked = 0usize;
+    for item in matches {
+        // An in-flight UI Automation request can still deliver its click after a timeout.
+        if send_tray_click(item, false, false, crate::windows::get_cursor_pos()).unwrap_or(true) {
+            clicked += 1;
         }
     }
-    // Fallback for portable/legacy chat apps without a callable tray icon.
-    try_restore_hidden_chat_windows(target_exe_low, target_norm)
-}
-
-/// Restores every hidden restorable main window for a running app (one per PID) so
-/// multi-instance tray-resident apps come back with the same number of windows.
-fn try_restore_hidden_chat_windows(target_exe_low: &str, target_norm: &str) -> bool {
-    struct Ctx<'a> {
-        target_exe_low: &'a str,
-        target_norm: &'a str,
-        pid_exe_cache: HashMap<u32, String>,
-        best_by_pid: HashMap<u32, (HWND, i32)>,
-    }
-    unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
-        unsafe {
-            let ctx = &mut *(lp.0 as *mut Ctx<'_>);
-            if IsWindowVisible(hwnd).as_bool() {
-                return BOOL(1);
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == 0 {
-                return BOOL(1);
-            }
-            let exe = ctx
-                .pid_exe_cache
-                .entry(pid)
-                .or_insert_with(|| query_pid_exe(pid));
-            if !wake_exe_matches(exe, ctx.target_exe_low, ctx.target_norm) {
-                return BOOL(1);
-            }
-            let score = score_restorable_window(hwnd);
-            if score <= 0 {
-                return BOOL(1);
-            }
-            let replace = ctx
-                .best_by_pid
-                .get(&pid)
-                .is_none_or(|(_, best)| score > *best);
-            if replace {
-                ctx.best_by_pid.insert(pid, (hwnd, score));
-            }
-            BOOL(1)
-        }
-    }
-    let mut ctx = Ctx {
-        target_exe_low,
-        target_norm,
-        pid_exe_cache: HashMap::new(),
-        best_by_pid: HashMap::new(),
-    };
-    unsafe {
-        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx<'_> as isize));
-    }
-    let mut restored = 0usize;
-    for (pid, (hwnd, _)) in &ctx.best_by_pid {
-        unsafe { activate_restored_window(*hwnd, *pid); }
-        restored += 1;
-    }
-    restored > 0
+    clicked > 0
 }
 
 /// Smartly wakes an already-running tray / background-resident app (WeChat / Weixin / QQ /
