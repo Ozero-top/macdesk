@@ -209,3 +209,9 @@ cargo test --locked --workspace --lib --bins 共 281 通过、4 个在线测试�
 
 59. 微信 4.2.1.57 的“新建窗口”仍只唤醒原窗口。开始菜单快捷方式 `微信.lnk` 目标为 `Weixin.exe`，参数为 `--scene=startmenu`；原 `NewInstance` 仍经 ShellExecuteExW 打开 `.lnk`，保留了快捷方式参数。实测 ShellExecute 该 `.lnk` 或 `Weixin.exe --scene=startmenu` 不产生新进程，只激活原登录窗口；直接启动无参数 `Weixin.exe`（或 `--scene=desktop`）会新建独立实例窗口。修复后 `NewInstance` 把微信快捷方式解析为 `Weixin.exe`/`WeChat.exe` 并丢弃 `--scene` 激活参数，`WakeOrLaunch` 与其他快捷方式保持原行为。单测覆盖快捷方式解析和模式分支；`launch_probe --new-instance` 用真实 `微信.lnk` 验证新 PID 与“微信”窗口。右键“新建窗口”、Shift+左键、中键共用同一 `LaunchNewInstance` 动作。
 60. 灵动岛无法接收或区分微信消息通知（已知限制，按方案 B 暂不实现）。灵动岛仅读取 Windows WPN `wpndatabase.db` 的 toast 记录；本机未注册微信主程序的 WPN handler 或通知设置，只有 `WeixinShare` 分享扩展，微信 4.x 使用内置 XToast 弹窗，不写系统通知。WPN 记录也不含实例或账号字段。因此按当前实现，单开、多开的微信消息均不会进入灵动岛；如需分别提醒，必须按进程抓取微信私有通知窗口，版本敏感且涉及隐私，暂不实现。
+
+## v0.1.0 fork 修改版复核
+
+61. 微信多开时系统托盘只显示一个微信图标。原 Win11 托盘发现按 exe 路径折叠多个实例；改为按运行实例数（按 PID 去重的隐藏主窗口）输出多条，菜单栏 pinned 图标也收集全部匹配实例。验证 `list_tray_items` 返回两个微信项。
+62. 关闭全部微信窗口后点击程序坞图标只恢复一个窗口。原 `wake_or_launch` 因微信 `.lnk` 带 `--scene=startmenu` 直接启动，且恢复只取最佳窗口。改为聊天应用优先逐个点击各实例托盘图标（让微信自行激活窗口），无托盘图标时才回退直接 SW_SHOW。验证两个窗口均恢复且 enabled。
+63. fork 版本信息：更新地址改为 Ozero-top/macdesk，版本号 v0.1.0，README 重写为 fork 说明并保留功能文档，docs 清理原项目历史文档并新增 v0.1.0 发布说明。
